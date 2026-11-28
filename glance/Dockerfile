@@ -7,7 +7,7 @@ ENV PATH=/var/lib/openstack/bin:$PATH
 
 ARG GLANCE_REPO=https://opendev.org/openstack/glance
 ARG GLANCE_REF=stable/2026.1
-ARG PROFILES="fluent ceph qemu-utils"
+ARG PROFILES="fluent ceph qemu"
 
 # Use bindep to determine packages needed for this profile set
 COPY bindep.txt pydep.txt /opt/
@@ -48,6 +48,10 @@ RUN if [ -s /etc/image_info/bindep_runtime.txt ]; then \
         && DEBIAN_FRONTEND=noninteractive xargs --no-run-if-empty apt-get install -y --no-install-recommends < /etc/image_info/bindep_runtime.txt \
         && rm -rf /var/lib/apt/lists/*; \
     fi
+
+# The image_conversion import plugin shells out to qemu-img; without it every
+# import that converts (e.g. qcow2 to raw for RBD cloning) fails at runtime.
+RUN qemu-img --version
 
 RUN find /var/lib/openstack \( -name "*.pyc" -o -name "__pycache__" \) -delete \
     && rm -rf /tmp/* /root/.cache /etc/machine-id
