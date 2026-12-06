@@ -7,21 +7,37 @@ ENV PATH=/var/lib/openstack/bin:$PATH
 
 ARG OCTAVIA_REPO=https://opendev.org/openstack/octavia
 ARG OCTAVIA_REF=stable/2026.1
+# The OVN provider driver follows the octavia branch.
 ARG OVN_OCTAVIA_PROVIDER_REPO=https://opendev.org/openstack/ovn-octavia-provider
-# Follows OCTAVIA_REF so the provider matches the Octavia release
 ARG OVN_OCTAVIA_PROVIDER_REF=${OCTAVIA_REF}
-ARG PROFILES=""
+ARG EXTRA_PACKAGES=""
+ARG EXTRA_PYTHON_PACKAGES=""
 
-# Use bindep to determine packages needed for this profile set
-COPY bindep.txt pydep.txt /opt/
-RUN mkdir -p /etc/image_info && \
-    uvx bindep -f /opt/bindep.txt -b -l newline octavia ${PROFILES} > /etc/image_info/bindep_runtime.txt && \
-    uvx bindep -f /opt/bindep.txt -b -l newline octavia build ${PROFILES} > /etc/image_info/bindep_build.txt && \
-    uvx bindep -f /opt/pydep.txt -b -l newline octavia ${PROFILES} > /etc/image_info/python_packages.txt
+# System packages, installed in both the build and the runtime stage.
+# python-ovs, used by the OVN provider driver, resolves the host names in
+# an OVSDB remote only with the unbound module.
+COPY <<EOF /etc/image_info/packages.txt
+isc-dhcp-client
+python3-unbound
+EOF
 
-RUN if [ -s /etc/image_info/bindep_build.txt ]; then \
+# Python packages installed into the venv in addition to the project.
+COPY <<EOF /etc/image_info/python_packages.txt
+pymysql
+python-memcached
+# taskflow jobboard backend (jobboard_enabled with valkey/redis)
+redis
+uwsgi
+EOF
+
+# EXTRA_PACKAGES and EXTRA_PYTHON_PACKAGES are space-separated packages
+# added to the lists above.
+RUN for p in ${EXTRA_PACKAGES}; do echo "$p" >> /etc/image_info/packages.txt; done \
+    && for p in ${EXTRA_PYTHON_PACKAGES}; do echo "$p" >> /etc/image_info/python_packages.txt; done
+
+RUN if [ -s /etc/image_info/packages.txt ]; then \
         apt-get update \
-        && DEBIAN_FRONTEND=noninteractive xargs --no-run-if-empty apt-get install -y --no-install-recommends < /etc/image_info/bindep_build.txt \
+        && DEBIAN_FRONTEND=noninteractive xargs apt-get install -y --no-install-recommends < /etc/image_info/packages.txt \
         && rm -rf /var/lib/apt/lists/*; \
     fi
 
@@ -47,10 +63,10 @@ COPY --from=build --link /var/lib/openstack /var/lib/openstack
 COPY --from=build /etc/image_info /etc/image_info
 COPY --from=build /upper-constraints.txt /
 
-# Install packages determined by bindep in build stage
-RUN if [ -s /etc/image_info/bindep_runtime.txt ]; then \
+# Install the system packages listed in the build stage.
+RUN if [ -s /etc/image_info/packages.txt ]; then \
         apt-get update \
-        && DEBIAN_FRONTEND=noninteractive xargs --no-run-if-empty apt-get install -y --no-install-recommends < /etc/image_info/bindep_runtime.txt \
+        && DEBIAN_FRONTEND=noninteractive xargs apt-get install -y --no-install-recommends < /etc/image_info/packages.txt \
         && rm -rf /var/lib/apt/lists/*; \
     fi
 
